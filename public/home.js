@@ -18,6 +18,19 @@
     return;
   }
 
+
+  function safeVideoListUrl(params) {
+    try {
+      if (CFG.helpers && typeof CFG.helpers.videoListUrl === 'function') {
+        return safeVideoListUrl(params);
+      }
+    } catch (e) {}
+    var base = (CFG.api && CFG.api.base) || 'https://cumbear-backend.vercel.app';
+    var path = (CFG.api && CFG.api.videosPath) || '/api/videos';
+    var q = new URLSearchParams(params || {}).toString();
+    return base + path + (q ? '?' + q : '');
+  }
+
   let currentPage = 1;
   let currentCategory = 'all';
   let currentSort = 'gem';
@@ -196,11 +209,17 @@
         ' views</span>' +
         '</div>' +
         '</div>';
-      if (typeof window.attachHoldAndSlidePreview === 'function' && video.playableUrl) {
-        window.attachHoldAndSlidePreview(card, video, function () {
-          openPlayer(video._id);
-        });
-      } else {
+      try {
+        if (typeof window.attachHoldAndSlidePreview === 'function' && video.playableUrl) {
+          window.attachHoldAndSlidePreview(card, video, function () {
+            openPlayer(video._id);
+          });
+        } else {
+          card.addEventListener('click', function () {
+            openPlayer(video._id);
+          });
+        }
+      } catch (err) {
         card.addEventListener('click', function () {
           openPlayer(video._id);
         });
@@ -229,7 +248,7 @@
       params.category = currentCategory;
     }
 
-    fetch(CFG.helpers.videoListUrl(params), { credentials: 'omit' })
+    fetch(safeVideoListUrl(params), { credentials: 'omit' })
       .then(function (res) {
         if (!res.ok) throw new Error('HTTP ' + res.status);
         return res.json();
@@ -273,9 +292,14 @@
     grid.innerHTML = '';
 
     const mixed =
-      typeof window.mixAffiliateVideos === 'function'
-        ? window.mixAffiliateVideos(videos)
-        : videos;
+      (function () {
+        try {
+          if (typeof window.mixAffiliateVideos === 'function') {
+            return window.mixAffiliateVideos(videos) || videos;
+          }
+        } catch (e) {}
+        return videos;
+      })();
 
     const frag = document.createDocumentFragment();
     const hasRenderer = typeof window.renderMixedVideoCard === 'function';

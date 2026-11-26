@@ -59,6 +59,12 @@
       smartlinkDating: 'https://t.datsk3.com/425367/9986/0?target=pops&po=6456&aff_sub5=SF_006OG000004lmDN',
       smartlinkVideo: 'https://t.datsk3.com/425367/5165?aff_sub5=SF_006OG000004lmDN'
     },
+    faphouse: {
+      affiliateId: 'vIZ',
+      landerUrl: 'https://fhgte.com/?utm_campaign=ai.vIZ',
+      injectEvery: 5,
+      feedCacheMs: 600000
+    },
     consent: { cookies: {} },
     ux: {
       cardPressPreviewDelayMs: 450,
@@ -74,6 +80,9 @@
     },
     singleVideoUrl: function (id) {
       return CONFIG.api.base + CONFIG.api.singleVideoPath + '/' + encodeURIComponent(id);
+    },
+    faphouseFeedApiUrl: function () {
+      return CONFIG.api.base + '/api/faphouse/feed';
     },
     categoriesUrl: function () {
       return CONFIG.api.base + CONFIG.api.categoriesPath;
@@ -105,3 +114,4 @@
     markCooldown: function () {}
   };
 })();
+
