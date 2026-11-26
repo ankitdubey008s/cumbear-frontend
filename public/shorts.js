@@ -5,7 +5,7 @@
  * - Sticky leaderboard at TOP of shorts feed (mobile 300x100 / desktop 728x90)
  * - First short: always shows poster + play button → tap fires popunder
  * - After first tap: all shorts autoplay
- * - Vertical ExoClick VAST every 3 shorts (5s skip, 2.5s fetch, 6s hard timeout)
+ * - Vertical ExoClick VAST zone 6072050 every 3 shorts (5s unskippable, scroll-locked; never player VAST 6072046)
  * - Network isolation: only visible short has src
  * - Per-short URL: /shorts/:id
  * - Right-click blocked on all videos
@@ -758,8 +758,11 @@
 
     try {
       const controller = new AbortController();
-      const timer = setTimeout(function () { controller.abort(); }, 2500);
-      const res = await fetch(CFG.helpers.vastUrl(ZONES.shortsVast), { signal: controller.signal });
+      const timer = setTimeout(function () { controller.abort(); }, 4000);
+      const vastShorts =
+        (CFG.exo && CFG.exo.vastShortsUrl) ||
+        'https://s.magsrv.com/v1/vast.php?idzone=6072050';
+      const res = await fetch(vastShorts, { signal: controller.signal, credentials: 'omit' });
       clearTimeout(timer);
 
       if (res.ok) {
@@ -879,4 +882,3 @@
     currentVastReqId = 0;
   };
 })();
-
