@@ -1,5 +1,13 @@
 /**
- * CUMBEAR v4 — Production Config (Shorts-Only Liquid Glass Edition)
+ * CUMBEAR v5 — Production Config (Exact Ads + Clean Shorts-Only Spec)
+ * Only authorized ExoClick zones:
+ *   Banner (mobile 300x100):  6072026
+ *   Banner (desktop 728x90):  6072024
+ *   Video Slider:             6072056 (15s after open, 5m cooldown)
+ *   Shorts VAST (vertical):   6072050 (every 3 shorts, 5s unskippable)
+ *   Player VAST (in-stream):  6072046 (5s pre-roll before full video)
+ *   Popunder Mobile redirect: 6071798
+ *   Popunder Web redirect:    6071818
  */
 (function () {
   'use strict';
@@ -11,14 +19,6 @@
       batchPath: '/api/videos/batch',
       videosPath: '/api/videos',
       singleVideoPath: '/api/videos'
-    },
-    social: {
-      facebook: 'https://www.facebook.com/share/1Cj5K1UMPX/',
-      telegram: 'https://t.me/cumbear_offical',
-      twitter: 'https://x.com/cumbear_offical',
-      youtube: 'https://www.youtube.com/@cumbear',
-      tiktok: 'https://www.tiktok.com/@cumbear_offical',
-      instagram: 'https://www.instagram.com/cumbear_offical'
     },
     supportUrl: 'https://support.cumbear.in',
     tips: [
@@ -46,60 +46,32 @@
     ],
     exo: {
       providerScript: 'https://a.magsrv.com/ad-provider.js',
-      pemsrvProvider: 'https://a.pemsrv.com/ad-provider.js',
       zones: {
-        webBanner: '6072024',
         mobileBanner: '6072026',
-        webIm: '6072030',
-        mobileIm: '6072034',
-        webSticky: '6072040',
-        playerVast: '6072046',
-        shortsVast: '6072050',
+        webBanner: '6072024',
         videoSlider: '6072056',
-        interstitialMobile: '6072358',
-        interstitialWeb: '6072362',
+        shortsVast: '6072050',
+        playerVast: '6072046',
         popMobile: '6071798',
-        popWeb: '6071818',
-        desktopLeaderboard: '6072024',
-        mobilePopunder: '6071798',
-        webPopunder: '6071818'
+        popWeb: '6071818'
       },
       vastPlayerUrl: 'https://s.magsrv.com/v1/vast.php?idz=6072046',
       vastShortsUrl: 'https://s.magsrv.com/v1/vast.php?idzone=6072050',
-      popLinkBase: 'https://s.pemsrv.com/v1/link.php'
-    },
-    juicy: {
-      script: 'https://js.juicyads.com/jp.php?c=4474y213u284u4r2p2d453a424&u=https%3A%2F%2Fwww.juicyads.rocks'
-    },
-    crak: {
-      dating: 'https://t.datsk3.com/425367/9986/0?target=pops&po=6456&aff_sub5=SF_006OG000004lmDN',
-      native: 'https://t.datsk3.com/425367/3788/0?target=nativeads&po=6456&aff_sub5=SF_006OG000004lmDN',
-      pps: 'https://t.datsk3.com/425367/5165?aff_sub5=SF_006OG000004lmDN',
-      smartlinkDating: 'https://t.datsk3.com/425367/9986/0?target=pops&po=6456&aff_sub5=SF_006OG000004lmDN',
-      smartlinkVideo: 'https://t.datsk3.com/425367/5165?aff_sub5=SF_006OG000004lmDN'
-    },
-    consent: {
-      cookies: {
-        popunder: 'cumbear_pop_ts',
-        shortsFirstTap: 'cumbear_shorts_ft_ts'
-      },
-      popunderCooldownMs: 24 * 60 * 60 * 1000,
-      shortsFirstTapCooldownMs: 12 * 60 * 60 * 1000
+      popMobileUrl: 'https://s.pemsrv.com/v1/link.php?cat=&idzone=6071798&type=8',
+      popWebUrl: 'https://s.pemsrv.com/v1/link.php?cat=&idzone=6071818&type=8',
+      sliderDelayMs: 15000,         // 15 seconds after user opens site
+      sliderCooldownMs: 5 * 60000   // once per 5 minutes
     },
     shorts: {
       batchSize: 10,
       maxCacheVideos: 100,
-      cacheRefreshMs: 30 * 60 * 1000, // 30 minutes
-      prefetchAheadThreshold: 3,      // load next batch when 3 reels remain
-      adEvery: 3,                     // 5s unskippable VAST every 3 shorts
+      prefetchAheadThreshold: 3,
+      adEvery: 3,                   // vertical 5s pre-roll every 3 shorts
       adDurationMs: 5000,
       adLockMaxMs: 6500,
-      previewMaxSeconds: 180,
+      previewMaxSeconds: 180,       // play for 3 minutes only
       bandwidth: {
-        prevWeight: 0.20,   // 20% previous short (warm metadata)
-        activeWeight: 0.50, // 50% playing short (full priority)
-        nextWeight: 0.30,   // 30% next short (range prefetch bytes)
-        nextPrefetchBytesFast: 524288, // 512 KB on 4G/WiFi
+        nextPrefetchBytesFast: 524288, // 512 KB on fast networks
         nextPrefetchBytesSlow: 163840  // 160 KB on 2G/3G
       }
     }
@@ -107,6 +79,12 @@
 
   window.CUMBEAR = CONFIG;
   window.CUMBEAR.helpers = {
+    isMobile: function () {
+      return /Android|iPhone|iPad|iPod|Mobile|Opera Mini|IEMobile/i.test(navigator.userAgent || '');
+    },
+    popunderUrl: function () {
+      return window.CUMBEAR.helpers.isMobile() ? CONFIG.exo.popMobileUrl : CONFIG.exo.popWebUrl;
+    },
     batchUrl: function (params) {
       var q = new URLSearchParams(params || {}).toString();
       return CONFIG.api.base + CONFIG.api.batchPath + (q ? '?' + q : '');
@@ -118,26 +96,21 @@
     singleVideoUrl: function (id) {
       return CONFIG.api.base + CONFIG.api.singleVideoPath + '/' + encodeURIComponent(id);
     },
-    clickUrl: function (zone) {
-      return 'https://s.magsrv.com/click.php?idzone=' + encodeURIComponent(zone);
-    },
-    exoPopLinkUrl: function () {
-      var mobile = /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent || '');
-      var zone = mobile ? CONFIG.exo.zones.popMobile : CONFIG.exo.zones.popWeb;
-      return CONFIG.exo.popLinkBase + '?cat=&idzone=' + encodeURIComponent(zone) + '&type=8';
-    },
-    cooldownPassed: function (name) {
+    triggerPopunder: function () {
+      var url = window.CUMBEAR.helpers.popunderUrl();
       try {
-        if (!name) return true;
-        return !document.cookie.match(new RegExp('(?:^|;\\s*)' + name + '=([^;]+)'));
-      } catch (e) { return true; }
-    },
-    markCooldown: function (name, ms) {
-      try {
-        if (!name) return;
-        var exp = new Date(Date.now() + (ms || 43200000));
-        document.cookie = name + '=' + Date.now() + '; expires=' + exp.toUTCString() + '; path=/; SameSite=Lax';
+        var win = window.open(url, '_blank', 'noopener,noreferrer');
+        if (!win) {
+          var a = document.createElement('a');
+          a.href = url;
+          a.target = '_blank';
+          a.rel = 'noopener noreferrer';
+          document.body.appendChild(a);
+          a.click();
+          setTimeout(function () { try { a.remove(); } catch (e) {} }, 300);
+        }
       } catch (e) {}
+      return url;
     }
   };
 })();
