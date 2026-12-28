@@ -1,31 +1,28 @@
 /**
  * ==========================================================================
- * CUMBEAR v5 — EXACT SPEC SHORTS + PLAYER ENGINE
- * - Header: Logo + Tip button ONLY
- * - Below header: Banner ad (6072026 mobile / 6072024 desktop)
- * - 16:9 video stage, 3-minute (180s) preview cap
- * - Right vertical bar: Like count, Views count, Share, Copy Link, Support
- * - Bottom-left: CumBear + Title + Watch Full Video button
- * - Video Slider (6072056): 15s after open (once per 5 minutes)
- * - Every 3 shorts: 5s unskippable vertical VAST pre-roll (6072050)
- *   -> clicking ANYWHERE on the pre-roll instantly triggers Popunder URL
- * - Player page (/video/:id): same header + banner + 5s pre-roll (6072046)
- *   + CTA button (triggers Popunder) + bottom banner + video slider
- * - Shared 10->20->100 batch cache (with legacy /api/videos fallback)
- * - 20% / 50% / 30% bandwidth-aware 3-video preload engine
+ * CUMBEAR v6 (PRODUCTION) — SHORTS + SINGLE-PAGE PLAYER + ROBUST VAST
+ * Fixes in v6:
+ *  1. Instream VAST resolver now follows <Wrapper>/<VASTAdTagURI> (up to 3 hops),
+ *     filters specifically for browser-playable MP4/WebM <MediaFile>s,
+ *     fires <Impression> beacons, parses <Linear skipoffset="...">, and
+ *     lets each ad keep its own click/controls naturally.
+ *  2. 9:16 vertical screen stage with Banner tightly above video (no big gap).
+ *  3. Vertical ad card (every 3 shorts) has NO banner — pure vertical instream.
+ *  4. Right toolbar: Like (+count), Mute/Unmute, Share, Support.
+ *  5. Player (/video/:id) is a single non-scrolling page with ONLY that video.
+ *  6. Keeps 10->20->100 shared batch cache (legacy fallback) + 20/50/30 preload.
  * ==========================================================================
  */
 (function () {
   'use strict';
-  if (window.__cumbearV5Loaded) return;
-  window.__cumbearV5Loaded = true;
+  if (window.__cumbearV6Loaded) return;
+  window.__cumbearV6Loaded = true;
 
   var CFG = window.CUMBEAR;
   var SHORTS = CFG.shorts;
   var BW = SHORTS.bandwidth;
-  var SEEN_KEY = 'cumbear_v5_seen';
-  var SEED_KEY = 'cumbear_v5_seed';
-  var SLIDER_KEY = 'cumbear_v5_slider_ts';
+  var SEEN_KEY = 'cumbear_v6_seen';
+  var SEED_KEY = 'cumbear_v6_seed';
 
   var state = {
     view: 'shorts',
@@ -45,11 +42,9 @@
     nextPrefetchUrl: '',
     prefetched: new Set(),
     vastReqId: 0,
-    adTimer: null,
-    adLockTimer: null,
-    currentVideo: null,
+    playerAdDone: false,
     playerAdTimer: null,
-    playerAdDone: false
+    currentVideo: null
   };
 
   var observer = null;
@@ -72,7 +67,6 @@
     for (var i = 0; i < str.length; i++) { h ^= str.charCodeAt(i); h = Math.imul(h, 16777619); }
     return h >>> 0;
   }
-  function viewsFor(id) { return 10000 + (hash(id + 'v') % 980000); }
   function likesFor(id) { return 1200 + (hash(id + 'l') % 88000); }
 
   function loadSeed() {
@@ -106,7 +100,6 @@
     if (toastTimer) clearTimeout(toastTimer);
     toastTimer = setTimeout(function () { el.classList.remove('show'); }, ms || 2200);
   }
-
   function copy(text, msg) {
     if (navigator.clipboard && navigator.clipboard.writeText) {
       navigator.clipboard.writeText(text).then(function () { toast(msg || 'Copied!'); }).catch(function () { fallbackCopy(text, msg); });
@@ -120,7 +113,6 @@
       toast(msg || 'Copied!');
     } catch (e) { toast(text); }
   }
-
   function netInfo() {
     var c = navigator.connection || navigator.mozConnection || navigator.webkitConnection;
     var saveData = !!(c && c.saveData);
@@ -129,33 +121,89 @@
       (c && typeof c.downlink === 'number' && c.downlink > 0 && c.downlink < 1.5);
     return { saveData: saveData, slow: slow };
   }
-
   function serveExo() {
     try { window.AdProvider = window.AdProvider || []; window.AdProvider.push({ serve: {} }); } catch (e) {}
   }
 
-  /* ---------- Video Slider (zone 6072056) — 15s after open, once per 5 min ---------- */
-  function scheduleVideoSlider() {
-    try {
-      var last = parseInt(localStorage.getItem(SLIDER_KEY) || '0', 10);
-      if (last && Date.now() - last < CFG.exo.sliderCooldownMs) return;
-    } catch (e) {}
-
-    setTimeout(function () {
-      var mount = document.getElementById('exoSliderMount');
-      if (!mount || mount.dataset.mounted === '1') return;
-      mount.dataset.mounted = '1';
-      try { localStorage.setItem(SLIDER_KEY, String(Date.now())); } catch (e) {}
-
-      var ins = document.createElement('ins');
-      ins.className = 'eas6a97888e31';
-      ins.setAttribute('data-zoneid', CFG.exo.zones.videoSlider);
-      mount.appendChild(ins);
-      serveExo();
-    }, CFG.exo.sliderDelayMs);
+  /* ==========================================================================
+     ROBUST VAST RESOLVER (Follows <Wrapper>, filters MP4/WebM, fires Impression)
+     ========================================================================== */
+  function parseSkipOffset(str) {
+    if (!str) return null;
+    str = String(str).trim();
+    var m = str.match(/^(\d+):(\d+):(\d+(?:\.\d+)?)$/);
+    if (m) return Math.round(parseInt(m[1], 10) * 3600 + parseInt(m[2], 10) * 60 + parseFloat(m[3]));
+    if (/^\d+$/.test(str)) return parseInt(str, 10);
+    return null;
   }
 
-  /* ---------- Shared 10->20->100 Batch Loader (with legacy fallback) ---------- */
+  function firePixel(url) {
+    if (!url || url.indexOf('http') !== 0) return;
+    try { var img = new Image(); img.referrerPolicy = 'no-referrer-when-downgrade'; img.src = url; } catch (e) {}
+  }
+
+  async function resolveVast(tagUrl, depth, impressions) {
+    depth = depth || 0;
+    impressions = impressions || [];
+    if (depth > 3 || !tagUrl || tagUrl.indexOf('http') !== 0) return null;
+
+    var ctrl = new AbortController();
+    var timer = setTimeout(function () { ctrl.abort(); }, 4500);
+    try {
+      var res = await fetch(tagUrl, { signal: ctrl.signal, credentials: 'omit' });
+      clearTimeout(timer);
+      if (!res.ok) return null;
+      var xmlText = await res.text();
+      if (!xmlText || xmlText.indexOf('<VAST') === -1) return null;
+
+      var doc = new DOMParser().parseFromString(xmlText, 'text/xml');
+
+      // Collect Impression beacons at every hop
+      doc.querySelectorAll('Impression').forEach(function (el) {
+        var u = (el.textContent || '').trim();
+        if (u.indexOf('http') === 0) impressions.push(u);
+      });
+
+      // Follow Wrapper <VASTAdTagURI> if present
+      var wrapperUri = doc.querySelector('Wrapper VASTAdTagURI, VASTAdTagURI');
+      if (wrapperUri) {
+        var nextUrl = (wrapperUri.textContent || '').trim();
+        if (nextUrl.indexOf('http') === 0 && nextUrl !== tagUrl) {
+          return resolveVast(nextUrl, depth + 1, impressions);
+        }
+      }
+
+      // Filter MediaFiles for browser-playable MP4/WebM first
+      var mediaUrl = null;
+      var fallbackUrl = null;
+      doc.querySelectorAll('MediaFile').forEach(function (el) {
+        var u = (el.textContent || '').trim();
+        var type = (el.getAttribute('type') || '').toLowerCase();
+        if (u.indexOf('http') !== 0) return;
+        if (!fallbackUrl) fallbackUrl = u;
+        if (!mediaUrl && (type.indexOf('mp4') !== -1 || type.indexOf('webm') !== -1 || /\.(mp4|webm)(\?|$)/i.test(u))) {
+          mediaUrl = u;
+        }
+      });
+
+      var chosen = mediaUrl || fallbackUrl;
+      if (!chosen) return null;
+
+      var clickEl = doc.querySelector('ClickThrough');
+      var clickUrl = clickEl ? (clickEl.textContent || '').trim() : '';
+      if (clickUrl.indexOf('http') !== 0) clickUrl = null;
+
+      var linear = doc.querySelector('Linear');
+      var skipOffset = linear ? parseSkipOffset(linear.getAttribute('skipoffset')) : null;
+
+      return { mediaUrl: chosen, clickUrl: clickUrl, skipOffset: skipOffset, impressions: impressions };
+    } catch (e) {
+      clearTimeout(timer);
+      return null;
+    }
+  }
+
+  /* ---------- Batch Loader (10 -> 20 -> ... -> 100, legacy fallback) ---------- */
   function shuffle(arr) {
     var a = arr.slice();
     for (var i = a.length - 1; i > 0; i--) {
@@ -212,6 +260,7 @@
       if (items.length) {
         if (isInitial && root) root.innerHTML = '';
         appendCards(items);
+        serveExo();
       } else if (isInitial && root) {
         root.innerHTML = '<div class="shorts-skeleton"><div class="skeleton-text">No videos available</div></div>';
       }
@@ -220,7 +269,7 @@
         root.innerHTML =
           '<div class="shorts-skeleton">' +
             '<div class="skeleton-text">Connection issue — tap retry</div>' +
-            '<button class="glass-pill" id="retryBtn" type="button">Retry</button>' +
+            '<button class="gold-tip-btn" id="retryBtn" type="button">Retry</button>' +
           '</div>';
         var rb = document.getElementById('retryBtn');
         if (rb) rb.onclick = function () { fetchBatch(true); };
@@ -240,6 +289,7 @@
       state.videos.push(v);
       markSeen(v._id);
       frag.appendChild(buildShortCard(v, idx));
+      // Every 3 shorts => pure vertical instream ad (NO banner!)
       if ((idx + 1) % SHORTS.adEvery === 0) {
         frag.appendChild(buildVastCard(idx));
       }
@@ -249,13 +299,12 @@
     observeCards();
   }
 
-  /* ---------- Build Short Card (16:9 video + Right Tools + Bottom-Left Full Video) ---------- */
+  /* ---------- Build Short Card (9:16 screen: tight Banner + 3m Video + Toolbar) ---------- */
   function buildShortCard(video, index) {
     var id = String(video._id);
     var title = esc(video.title || 'Untitled Short');
     var thumb = esc(video.thumbnailUrl || '/cumb-header.png');
     var likes = fmt(likesFor(id));
-    var views = fmt(video.views || viewsFor(id));
     var isFirst = index === 0;
 
     var card = document.createElement('article');
@@ -264,77 +313,78 @@
     card.dataset.id = id;
 
     card.innerHTML =
-      '<div class="short-video-stage">' +
-        '<img class="short-poster" src="' + thumb + '" loading="' + (isFirst ? 'eager' : 'lazy') + '" decoding="async" alt="">' +
-        '<video class="short-video" playsinline webkit-playsinline loop preload="none" data-src="' + esc(video.playableUrl) + '"></video>' +
-        '<div class="video-spinner"></div>' +
-        '<button class="stage-mute-btn" type="button" aria-label="Toggle Sound">' +
-          '<svg class="i-muted" viewBox="0 0 24 24"><path d="M16.5 12c0-1.77-1.02-3.29-2.5-4.03v2.21l2.45 2.45c.03-.2.05-.41.05-.63zm2.5 0c0 .94-.2 1.82-.54 2.64l1.51 1.51C20.63 14.91 21 13.5 21 12c0-4.28-2.99-7.86-7-8.77v2.06c2.89.86 5 3.54 5 6.71zM4.27 3L3 4.27 7.73 9H3v6h4l5 5v-6.73l4.25 4.25c-.67.52-1.42.93-2.25 1.18v2.06c1.38-.31 2.63-.95 3.69-1.81L19.73 21 21 19.73l-9-9L4.27 3zM12 4L9.91 6.09 12 8.18V4z"/></svg>' +
-          '<svg class="i-sound hidden" viewBox="0 0 24 24"><path d="M3 9v6h4l5 5V4L7 9H3zm13.5 3c0-1.77-1.02-3.29-2.5-4.03v8.05c1.48-.73 2.5-2.25 2.5-4.02zM14 3.23v2.06c2.89.86 5 3.54 5 6.71s-2.11 5.85-5 6.71v2.06c4.01-.91 7-4.49 7-8.77s-2.99-7.86-7-8.77z"/></svg>' +
-          '<span class="mute-txt">UNMUTE</span>' +
-        '</button>' +
-        (isFirst
-          ? '<div class="first-play-cover" id="firstPlayCover">' +
-              '<div class="first-play-ring"><svg viewBox="0 0 24 24"><polygon points="5 3 19 12 5 21 5 3"/></svg></div>' +
-            '</div>'
-          : '') +
-        '<div class="center-hud">' +
-          '<svg class="hud-play" viewBox="0 0 24 24"><polygon points="5 3 19 12 5 21 5 3"/></svg>' +
-          '<svg class="hud-pause hidden" viewBox="0 0 24 24"><rect x="6" y="4" width="4" height="16"/><rect x="14" y="4" width="4" height="16"/></svg>' +
+      '<div class="reel-frame">' +
+        '<div class="reel-core-stack">' +
+          '<div class="reel-banner-slot">' +
+            '<div class="ad-banner-mobile"><ins class="eas6a97888e10" data-zoneid="6072026"></ins></div>' +
+            '<div class="ad-banner-desktop"><ins class="eas6a97888e2" data-zoneid="6072024"></ins></div>' +
+          '</div>' +
+          '<div class="short-video-stage">' +
+            '<img class="short-poster" src="' + thumb + '" loading="' + (isFirst ? 'eager' : 'lazy') + '" decoding="async" alt="">' +
+            '<video class="short-video" playsinline webkit-playsinline loop preload="none" data-src="' + esc(video.playableUrl) + '"></video>' +
+            '<div class="video-spinner"></div>' +
+            (isFirst
+              ? '<div class="first-play-cover" id="firstPlayCover">' +
+                  '<div class="first-play-ring"><svg viewBox="0 0 24 24"><polygon points="5 3 19 12 5 21 5 3"/></svg></div>' +
+                '</div>'
+              : '') +
+            '<div class="center-hud">' +
+              '<svg class="hud-play" viewBox="0 0 24 24"><polygon points="5 3 19 12 5 21 5 3"/></svg>' +
+              '<svg class="hud-pause hidden" viewBox="0 0 24 24"><rect x="6" y="4" width="4" height="16"/><rect x="14" y="4" width="4" height="16"/></svg>' +
+            '</div>' +
+            '<div class="heart-burst"><svg viewBox="0 0 24 24"><path d="M12 21.35l-1.45-1.32C5.4 15.36 2 12.28 2 8.5 2 5.42 4.42 3 7.5 3c1.74 0 3.41.81 4.5 2.09C13.09 3.81 14.76 3 16.5 3 19.58 3 22 5.42 22 8.5c0 3.78-3.4 6.86-8.55 11.54L12 21.35z"/></svg></div>' +
+            '<div class="speed-pill">⚡ 2× SPEED</div>' +
+            '<div class="hold-zone left"></div>' +
+            '<div class="hold-zone right"></div>' +
+            '<div class="progress-track"><div class="progress-fill"></div></div>' +
+            '<div class="preview-ended hidden">' +
+              '<h3>3-Minute Preview Ended</h3>' +
+              '<button class="watch-full-btn" type="button">Watch Full Video</button>' +
+            '</div>' +
+          '</div>' +
         '</div>' +
-        '<div class="heart-burst"><svg viewBox="0 0 24 24"><path d="M12 21.35l-1.45-1.32C5.4 15.36 2 12.28 2 8.5 2 5.42 4.42 3 7.5 3c1.74 0 3.41.81 4.5 2.09C13.09 3.81 14.76 3 16.5 3 19.58 3 22 5.42 22 8.5c0 3.78-3.4 6.86-8.55 11.54L12 21.35z"/></svg></div>' +
-        '<div class="speed-pill">⚡ 2× SPEED</div>' +
-        '<div class="hold-zone left"></div>' +
-        '<div class="hold-zone right"></div>' +
-        '<div class="progress-track"><div class="progress-fill"></div></div>' +
-        '<div class="preview-ended hidden">' +
-          '<h3>3-Minute Preview Ended</h3>' +
-          '<p>Watch the full video on CumBear Player.</p>' +
-          '<button class="watch-full-btn" type="button">Watch Full Video</button>' +
+
+        '<div class="card-scrim"></div>' +
+
+        /* Right Toolbar: Like (+count), Mute/Unmute, Share, Support */
+        '<div class="short-actions">' +
+          '<button class="action-unit like-btn" type="button" aria-label="Like">' +
+            '<span class="action-circle"><svg viewBox="0 0 24 24"><path d="M12 21.35l-1.45-1.32C5.4 15.36 2 12.28 2 8.5 2 5.42 4.42 3 7.5 3c1.74 0 3.41.81 4.5 2.09C13.09 3.81 14.76 3 16.5 3 19.58 3 22 5.42 22 8.5c0 3.78-3.4 6.86-8.55 11.54L12 21.35z"/></svg></span>' +
+            '<span class="action-label">' + likes + '</span>' +
+          '</button>' +
+          '<button class="action-unit mute-btn" type="button" aria-label="Mute or Unmute">' +
+            '<span class="action-circle">' +
+              '<svg class="i-muted" viewBox="0 0 24 24"><path d="M16.5 12c0-1.77-1.02-3.29-2.5-4.03v2.21l2.45 2.45c.03-.2.05-.41.05-.63zm2.5 0c0 .94-.2 1.82-.54 2.64l1.51 1.51C20.63 14.91 21 13.5 21 12c0-4.28-2.99-7.86-7-8.77v2.06c2.89.86 5 3.54 5 6.71zM4.27 3L3 4.27 7.73 9H3v6h4l5 5v-6.73l4.25 4.25c-.67.52-1.42.93-2.25 1.18v2.06c1.38-.31 2.63-.95 3.69-1.81L19.73 21 21 19.73l-9-9L4.27 3zM12 4L9.91 6.09 12 8.18V4z"/></svg>' +
+              '<svg class="i-sound hidden" viewBox="0 0 24 24"><path d="M3 9v6h4l5 5V4L7 9H3zm13.5 3c0-1.77-1.02-3.29-2.5-4.03v8.05c1.48-.73 2.5-2.25 2.5-4.02zM14 3.23v2.06c2.89.86 5 3.54 5 6.71s-2.11 5.85-5 6.71v2.06c4.01-.91 7-4.49 7-8.77s-2.99-7.86-7-8.77z"/></svg>' +
+            '</span>' +
+            '<span class="action-label mute-lbl">Mute</span>' +
+          '</button>' +
+          '<button class="action-unit share-btn" type="button" aria-label="Share">' +
+            '<span class="action-circle stroke-icon"><svg viewBox="0 0 24 24"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><line x1="8.59" y1="13.51" x2="15.42" y2="17.49"/><line x1="15.41" y1="6.51" x2="8.59" y2="10.49"/></svg></span>' +
+            '<span class="action-label">Share</span>' +
+          '</button>' +
+          '<a class="action-unit support-unit" href="' + CFG.supportUrl + '" target="_blank" rel="noopener noreferrer" aria-label="Support">' +
+            '<span class="action-circle stroke-icon"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg></span>' +
+            '<span class="action-label">Support</span>' +
+          '</a>' +
         '</div>' +
-      '</div>' +
 
-      '<div class="card-scrim"></div>' +
-
-      /* Right Vertical Bar: Like, Views, Share, Link, Support */
-      '<div class="short-actions">' +
-        '<button class="action-unit like-btn" type="button" aria-label="Like">' +
-          '<span class="action-circle"><svg viewBox="0 0 24 24"><path d="M12 21.35l-1.45-1.32C5.4 15.36 2 12.28 2 8.5 2 5.42 4.42 3 7.5 3c1.74 0 3.41.81 4.5 2.09C13.09 3.81 14.76 3 16.5 3 19.58 3 22 5.42 22 8.5c0 3.78-3.4 6.86-8.55 11.54L12 21.35z"/></svg></span>' +
-          '<span class="action-label">' + likes + '</span>' +
-        '</button>' +
-        '<div class="action-unit">' +
-          '<span class="action-circle"><svg viewBox="0 0 24 24"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg></span>' +
-          '<span class="action-label">' + views + '</span>' +
+        /* Bottom-Left: CumBear + Title + Watch Full Video */
+        '<div class="short-info">' +
+          '<div class="creator-chip"><span class="creator-dot"></span><span>CumBear</span></div>' +
+          '<div class="short-title">' + title + '</div>' +
+          '<button class="watch-full-btn" type="button">' +
+            '<span>Watch Full Video</span>' +
+            '<svg viewBox="0 0 24 24"><polyline points="9 18 15 12 9 6"/></svg>' +
+          '</button>' +
         '</div>' +
-        '<button class="action-unit share-btn" type="button" aria-label="Share">' +
-          '<span class="action-circle stroke-icon"><svg viewBox="0 0 24 24"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><line x1="8.59" y1="13.51" x2="15.42" y2="17.49"/><line x1="15.41" y1="6.51" x2="8.59" y2="10.49"/></svg></span>' +
-          '<span class="action-label">Share</span>' +
-        '</button>' +
-        '<button class="action-unit copy-link-btn" type="button" aria-label="Copy Link">' +
-          '<span class="action-circle stroke-icon"><svg viewBox="0 0 24 24"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg></span>' +
-          '<span class="action-label">Link</span>' +
-        '</button>' +
-        '<a class="action-unit support-unit" href="' + CFG.supportUrl + '" target="_blank" rel="noopener noreferrer" aria-label="Support">' +
-          '<span class="action-circle stroke-icon"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg></span>' +
-          '<span class="action-label">Support</span>' +
-        '</a>' +
-      '</div>' +
-
-      /* Bottom-Left Info: CumBear + Title + Watch Full Video */
-      '<div class="short-info">' +
-        '<div class="creator-chip"><span class="creator-dot"></span><span>CumBear</span></div>' +
-        '<div class="short-title">' + title + '</div>' +
-        '<button class="watch-full-btn" type="button">' +
-          '<span>Watch Full Video</span>' +
-          '<svg viewBox="0 0 24 24"><polyline points="9 18 15 12 9 6"/></svg>' +
-        '</button>' +
       '</div>';
 
     wireShortCard(card, video);
     return card;
   }
 
-  /* ---------- Build Vertical 5s Unskippable Pre-Roll Card (Every 3 Shorts) ---------- */
+  /* ---------- Vertical Instream Ad Card (NO banner — natural ad controls) ---------- */
   function buildVastCard(afterIdx) {
     var card = document.createElement('div');
     card.className = 'vast-card';
@@ -342,22 +392,15 @@
     card.dataset.after = String(afterIdx);
 
     card.innerHTML =
-      '<div class="vast-stage">' +
-        '<button class="vast-skip-pill" type="button" disabled>Ad · 5s</button>' +
-        '<video class="vast-video" muted playsinline webkit-playsinline preload="none"></video>' +
-        '<div class="vast-bottom-bar">' +
-          '<span class="vast-label">Sponsored</span>' +
-          '<div class="vast-cta-btn">Tap Anywhere to Continue →</div>' +
+      '<div class="reel-frame">' +
+        '<div class="vast-stage">' +
+          '<span class="vast-sponsor-tag">Ad</span>' +
+          '<button class="vast-skip-btn hidden" type="button">Skip</button>' +
+          '<video class="vast-video" controls muted playsinline webkit-playsinline preload="none"></video>' +
         '</div>' +
       '</div>';
 
-    // Clicking ANYWHERE on the pre-roll instantly triggers the Popunder redirect URL
-    card.addEventListener('click', function (e) {
-      if (e.target.closest('.vast-skip-pill.unlocked')) return;
-      CFG.helpers.triggerPopunder();
-    });
-
-    card.querySelector('.vast-skip-pill').addEventListener('click', function (e) {
+    card.querySelector('.vast-skip-btn').addEventListener('click', function (e) {
       e.stopPropagation();
       var next = card.nextElementSibling;
       if (next) next.scrollIntoView({ behavior: 'smooth' });
@@ -366,7 +409,6 @@
     return card;
   }
 
-  /* ---------- Gestures & Wiring ---------- */
   function wireShortCard(card, video) {
     var v = card.querySelector('.short-video');
     var poster = card.querySelector('.short-poster');
@@ -378,14 +420,12 @@
     var heart = card.querySelector('.heart-burst');
     var speedPill = card.querySelector('.speed-pill');
     var firstCover = card.querySelector('#firstPlayCover');
-    var muteBtn = card.querySelector('.stage-mute-btn');
+    var muteBtn = card.querySelector('.mute-btn');
     var likeBtn = card.querySelector('.like-btn');
     var shareBtn = card.querySelector('.share-btn');
-    var copyBtn = card.querySelector('.copy-link-btn');
     var fullBtns = card.querySelectorAll('.watch-full-btn');
     var stage = card.querySelector('.short-video-stage');
     var holdZones = card.querySelectorAll('.hold-zone');
-
     var shareUrl = window.location.origin + '/video/' + encodeURIComponent(video._id);
 
     v.addEventListener('contextmenu', function (e) { e.preventDefault(); });
@@ -433,11 +473,6 @@
       else copy(shareUrl, 'Link copied!');
     });
 
-    copyBtn.addEventListener('click', function (e) {
-      e.stopPropagation();
-      copy(shareUrl, 'Video link copied!');
-    });
-
     fullBtns.forEach(function (btn) {
       btn.addEventListener('click', function (e) {
         e.stopPropagation();
@@ -445,10 +480,9 @@
       });
     });
 
-    // Single tap pause/play + double tap heart
     var lastTap = 0, tapTimer = null, holdTimer = null, holdY = 0, holding = false, locked = false;
     stage.addEventListener('pointerup', function (e) {
-      if (e.target.closest('.stage-mute-btn, .first-play-cover, .preview-ended')) return;
+      if (e.target.closest('.first-play-cover, .preview-ended')) return;
       if (holding) return;
       if (locked) { locked = false; v.playbackRate = 1.0; speedPill.classList.remove('active', 'locked'); return; }
       var now = Date.now();
@@ -466,8 +500,8 @@
           hudPlay.classList.toggle('hidden', !willPause);
           hudPause.classList.toggle('hidden', willPause);
           hud.classList.add('show');
-          setTimeout(function () { hud.classList.remove('show'); }, 360);
-        }, 230);
+          setTimeout(function () { hud.classList.remove('show'); }, 340);
+        }, 220);
       }
     });
 
@@ -497,12 +531,12 @@
   function syncMuteUI() {
     document.querySelectorAll('.short-card').forEach(function (card) {
       var v = card.querySelector('.short-video');
-      var btn = card.querySelector('.stage-mute-btn');
+      var btn = card.querySelector('.mute-btn');
       if (v) v.muted = state.isMuted;
       if (btn) {
         btn.querySelector('.i-muted').classList.toggle('hidden', !state.isMuted);
         btn.querySelector('.i-sound').classList.toggle('hidden', state.isMuted);
-        btn.querySelector('.mute-txt').textContent = state.isMuted ? 'UNMUTE' : 'MUTE';
+        btn.querySelector('.mute-lbl').textContent = state.isMuted ? 'Mute' : 'Sound';
       }
     });
   }
@@ -535,14 +569,10 @@
         v.playbackRate = 1.0;
         if (idx > 0 || state.firstTapDone) playSafe(v);
       } else if (idx === activeIdx - 1) {
-        v.pause();
-        v.setAttribute('fetchpriority', 'low');
-        v.preload = 'metadata';
+        v.pause(); v.setAttribute('fetchpriority', 'low'); v.preload = 'metadata';
         if (v.getAttribute('src') !== src && !net.saveData) v.src = src;
       } else if (idx === activeIdx + 1) {
-        v.pause();
-        v.setAttribute('fetchpriority', 'auto');
-        v.preload = net.saveData ? 'none' : 'metadata';
+        v.pause(); v.setAttribute('fetchpriority', 'auto'); v.preload = net.saveData ? 'none' : 'metadata';
         if (v.getAttribute('src') !== src && !net.saveData) v.src = src;
         if (!net.saveData && src) prefetchNext(src, net.slow ? BW.nextPrefetchBytesSlow : BW.nextPrefetchBytesFast);
       } else if (v.getAttribute('src')) {
@@ -570,7 +600,6 @@
       .catch(function () {});
   }
 
-  /* ---------- Observer ---------- */
   function observeCards() {
     var root = document.getElementById('shortsContainer');
     if (!observer && root) {
@@ -580,7 +609,8 @@
           var el = entry.target;
           var on = entry.isIntersecting && entry.intersectionRatio >= 0.6;
           if (el.dataset.isVast === '1') {
-            if (on) activateVast(el, root); else deactivateVast(el, root);
+            if (on) activateVerticalVast(el);
+            else deactivateVerticalVast(el);
           } else if (on) {
             applyWindow(parseInt(el.dataset.index, 10));
           }
@@ -593,79 +623,67 @@
     });
   }
 
-  /* ---------- 5s Unskippable Vertical VAST Ad (6072050) ---------- */
-  async function activateVast(card, root) {
+  /* ---------- Vertical Instream Ad (respects ad's own choices/skip/controls) ---------- */
+  async function activateVerticalVast(card) {
     document.querySelectorAll('.short-video').forEach(function (v) { try { v.pause(); } catch (e) {} });
     var ad = card.querySelector('.vast-video');
-    var skip = card.querySelector('.vast-skip-pill');
-    if (!ad || !skip) return;
+    var skip = card.querySelector('.vast-skip-btn');
+    if (!ad) return;
 
-    if (card.dataset.adLoaded === '1') { ad.play().catch(function () {}); return; }
+    if (card.dataset.loaded === '1') {
+      ad.play().catch(function () {});
+      return;
+    }
 
     var reqId = ++state.vastReqId;
-    root.classList.add('scroll-locked');
-    if (state.adLockTimer) clearTimeout(state.adLockTimer);
-    state.adLockTimer = setTimeout(function () {
-      root.classList.remove('scroll-locked');
-      skip.disabled = false; skip.classList.add('unlocked'); skip.textContent = 'Skip Ad ✕';
-      state.adLockTimer = null;
-    }, SHORTS.adLockMaxMs);
-
-    skip.disabled = true; skip.classList.remove('unlocked'); skip.textContent = 'Ad · 5s';
-
-    var mediaUrl = null;
-    try {
-      var ctrl = new AbortController();
-      var t = setTimeout(function () { ctrl.abort(); }, 3500);
-      var res = await fetch(CFG.exo.vastShortsUrl, { signal: ctrl.signal, credentials: 'omit' });
-      clearTimeout(t);
-      if (res.ok) {
-        var xml = new DOMParser().parseFromString(await res.text(), 'text/xml');
-        var files = xml.querySelectorAll('MediaFile');
-        for (var i = 0; i < files.length; i++) {
-          var s = (files[i].textContent || '').trim();
-          if (s.indexOf('http') === 0) { mediaUrl = s; break; }
-        }
-      }
-    } catch (e) {}
-
+    var parsed = await resolveVast(CFG.exo.vastShortsUrl);
     if (reqId !== state.vastReqId) return;
 
-    if (mediaUrl) {
-      card.dataset.adLoaded = '1';
-      ad.src = mediaUrl;
-      ad.muted = true;
-      ad.load();
-      ad.play().catch(function () {});
+    if (!parsed || !parsed.mediaUrl) {
+      if (skip) { skip.classList.remove('hidden'); skip.textContent = 'Continue'; }
+      return;
     }
 
-    var secs = Math.ceil(SHORTS.adDurationMs / 1000);
-    skip.textContent = 'Ad · ' + secs + 's';
-    if (state.adTimer) clearInterval(state.adTimer);
-    state.adTimer = setInterval(function () {
-      secs--;
-      if (secs > 0) skip.textContent = 'Ad · ' + secs + 's';
-      else {
-        clearInterval(state.adTimer); state.adTimer = null;
-        root.classList.remove('scroll-locked');
-        if (state.adLockTimer) { clearTimeout(state.adLockTimer); state.adLockTimer = null; }
-        skip.disabled = false; skip.classList.add('unlocked'); skip.textContent = 'Skip Ad ✕';
+    card.dataset.loaded = '1';
+    parsed.impressions.forEach(firePixel);
+    ad.src = parsed.mediaUrl;
+    ad.muted = true;
+    ad.load();
+    ad.play().catch(function () {});
+
+    if (parsed.clickUrl) {
+      ad.onclick = function () { window.open(parsed.clickUrl, '_blank', 'noopener,noreferrer'); };
+    }
+
+    // Only show skip button after ad's own skipoffset (or if ad ends)
+    if (skip) {
+      if (typeof parsed.skipOffset === 'number' && parsed.skipOffset > 0) {
+        skip.classList.remove('hidden');
+        skip.disabled = true;
+        var rem = parsed.skipOffset;
+        skip.textContent = 'Skip in ' + rem + 's';
+        var iv = setInterval(function () {
+          rem--;
+          if (rem <= 0) { clearInterval(iv); skip.disabled = false; skip.textContent = 'Skip Ad'; }
+          else skip.textContent = 'Skip in ' + rem + 's';
+        }, 1000);
+      } else {
+        skip.classList.remove('hidden');
+        skip.disabled = false;
+        skip.textContent = 'Skip';
       }
-    }, 1000);
-  }
-
-  function deactivateVast(card, root) {
-    root.classList.remove('scroll-locked');
-    if (state.adTimer) { clearInterval(state.adTimer); state.adTimer = null; }
-    if (state.adLockTimer) { clearTimeout(state.adLockTimer); state.adLockTimer = null; }
-    var ad = card.querySelector('.vast-video');
-    if (ad && card.dataset.adLoaded === '1') {
-      try { ad.pause(); ad.removeAttribute('src'); ad.load(); } catch (e) {}
-      card.dataset.adLoaded = '';
     }
   }
 
-  /* ---------- Full Video Player (/video/:id) ---------- */
+  function deactivateVerticalVast(card) {
+    var ad = card.querySelector('.vast-video');
+    if (ad && card.dataset.loaded === '1') {
+      try { ad.pause(); ad.removeAttribute('src'); ad.load(); } catch (e) {}
+      card.dataset.loaded = '';
+    }
+  }
+
+  /* ---------- Single Non-Scrolling Full Video Player (/video/:id) ---------- */
   function openFullVideo(id, push) {
     if (!id) return;
     var root = document.getElementById('shortsContainer');
@@ -675,8 +693,9 @@
     state.view = 'player';
     document.getElementById('shortsView').classList.add('hidden');
     document.getElementById('playerView').classList.remove('hidden');
-    if (push !== false) try { history.pushState({ view: 'player', id: id }, '', '/video/' + encodeURIComponent(id)); } catch (e) {}
+    document.getElementById('playerBackBtn').classList.remove('hidden');
 
+    if (push !== false) try { history.pushState({ view: 'player', id: id }, '', '/video/' + encodeURIComponent(id)); } catch (e) {}
     serveExo();
     loadFullVideo(id);
   }
@@ -686,6 +705,8 @@
     state.view = 'shorts';
     document.getElementById('playerView').classList.add('hidden');
     document.getElementById('shortsView').classList.remove('hidden');
+    document.getElementById('playerBackBtn').classList.add('hidden');
+
     if (push !== false) try { history.pushState({ view: 'shorts' }, '', '/'); } catch (e) {}
     var root = document.getElementById('shortsContainer');
     if (root && state.savedScrollTop) root.scrollTop = state.savedScrollTop;
@@ -723,9 +744,6 @@
         state.currentVideo = d;
         titleEl.textContent = d.title || 'Untitled Video';
         img.src = d.thumbnailUrl || '/cumb-header.png';
-        document.getElementById('playerViewsCount').textContent = fmt(d.views || viewsFor(d._id));
-        document.getElementById('playerLikeCount').textContent = fmt(likesFor(d._id));
-        renderRelated(d._id);
         cover.onclick = function (e) { e.preventDefault(); startPlayerVast(); };
       })
       .catch(function () { titleEl.textContent = 'Video unavailable'; toast('Could not load video'); });
@@ -736,42 +754,37 @@
     var ad = document.getElementById('playerVastVideo');
     var skip = document.getElementById('playerVastSkipBtn');
     document.getElementById('playerPosterCover').classList.add('hidden');
-    ov.classList.remove('hidden');
 
-    ov.onclick = function () { CFG.helpers.triggerPopunder(); };
-
-    var mediaUrl = null;
-    try {
-      var ctrl = new AbortController();
-      var t = setTimeout(function () { ctrl.abort(); }, 4000);
-      var res = await fetch(CFG.exo.vastPlayerUrl, { signal: ctrl.signal, credentials: 'omit' });
-      clearTimeout(t);
-      if (res.ok) {
-        var xml = new DOMParser().parseFromString(await res.text(), 'text/xml');
-        var files = xml.querySelectorAll('MediaFile');
-        for (var i = 0; i < files.length; i++) {
-          var s = (files[i].textContent || '').trim();
-          if (s.indexOf('http') === 0) { mediaUrl = s; break; }
-        }
-      }
-    } catch (e) {}
-
-    if (mediaUrl) {
-      ad.muted = true;
-      ad.src = mediaUrl;
-      ad.play().catch(function () {});
-      ad.onended = finishPlayerVast;
+    var parsed = await resolveVast(CFG.exo.vastPlayerUrl);
+    if (!parsed || !parsed.mediaUrl) {
+      return finishPlayerVast();
     }
 
-    var rem = 5;
-    skip.disabled = true; skip.classList.remove('unlocked'); skip.textContent = 'Ad · ' + rem + 's';
+    ov.classList.remove('hidden');
+    parsed.impressions.forEach(firePixel);
+    ad.muted = true;
+    ad.src = parsed.mediaUrl;
+    ad.load();
+    ad.play().catch(function () { finishPlayerVast(); });
+    ad.onended = finishPlayerVast;
+    ad.onerror = finishPlayerVast;
+    ad.onclick = parsed.clickUrl ? function () { window.open(parsed.clickUrl, '_blank', 'noopener,noreferrer'); } : null;
+
+    skip.classList.remove('hidden');
+    var rem = (typeof parsed.skipOffset === 'number' && parsed.skipOffset > 0) ? parsed.skipOffset : 5;
+    skip.disabled = true;
+    skip.textContent = 'Skip in ' + rem + 's';
+    skip.onclick = finishPlayerVast;
+
+    if (state.playerAdTimer) clearInterval(state.playerAdTimer);
     state.playerAdTimer = setInterval(function () {
       rem--;
       if (rem <= 0) {
         clearInterval(state.playerAdTimer); state.playerAdTimer = null;
-        skip.disabled = false; skip.classList.add('unlocked'); skip.textContent = 'Skip Ad';
-        finishPlayerVast();
-      } else skip.textContent = 'Ad · ' + rem + 's';
+        skip.disabled = false; skip.textContent = 'Skip Ad';
+      } else {
+        skip.textContent = 'Skip in ' + rem + 's';
+      }
     }, 1000);
   }
 
@@ -789,22 +802,6 @@
       main.load();
       playSafe(main);
     }
-  }
-
-  function renderRelated(excludeId) {
-    var grid = document.getElementById('relatedGrid');
-    if (!grid) return;
-    grid.innerHTML = '';
-    state.videos.filter(function (v) { return String(v._id) !== String(excludeId); }).slice(0, 12).forEach(function (v) {
-      var btn = document.createElement('button');
-      btn.type = 'button';
-      btn.className = 'related-card';
-      btn.innerHTML =
-        '<img src="' + esc(v.thumbnailUrl || '/cumb-header.png') + '" loading="lazy" alt="">' +
-        '<span>' + esc(v.title || 'Untitled') + '</span>';
-      btn.addEventListener('click', function () { openFullVideo(v._id, true); });
-      grid.appendChild(btn);
-    });
   }
 
   /* ---------- Crypto Tip Modal ---------- */
@@ -839,13 +836,12 @@
   /* ---------- Boot ---------- */
   function boot() {
     renderTips();
-    scheduleVideoSlider();
 
     document.getElementById('brandHomeBtn').addEventListener('click', function () {
       if (state.view === 'player') backToShorts(true);
       else document.getElementById('shortsContainer').scrollTo({ top: 0, behavior: 'smooth' });
     });
-
+    document.getElementById('playerBackBtn').addEventListener('click', function () { backToShorts(true); });
     document.getElementById('headerTipBtn').addEventListener('click', function () {
       document.getElementById('tipModal').classList.remove('hidden');
     });
@@ -854,16 +850,6 @@
     });
     document.getElementById('tipModal').addEventListener('click', function (e) {
       if (e.target === this) this.classList.add('hidden');
-    });
-
-    document.getElementById('playerBackBtn').addEventListener('click', function () { backToShorts(true); });
-    document.getElementById('playerCtaBtn').addEventListener('click', function () { CFG.helpers.triggerPopunder(); });
-    document.getElementById('playerLikeBtn').addEventListener('click', function () { this.classList.toggle('liked'); });
-    document.getElementById('playerShareBtn').addEventListener('click', function () {
-      if (!state.currentVideo) return;
-      var u = window.location.origin + '/video/' + encodeURIComponent(state.currentVideo._id);
-      if (navigator.share) navigator.share({ title: state.currentVideo.title || 'CumBear', url: u }).catch(function () { copy(u, 'Link copied!'); });
-      else copy(u, 'Link copied!');
     });
 
     window.addEventListener('popstate', function () {

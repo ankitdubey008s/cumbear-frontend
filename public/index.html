@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#050507">
   <title>CumBear — Shorts</title>
-  <meta name="description" content="Watch instant CumBear Shorts and Full HD Videos — fast & smooth even on low internet.">
+  <meta name="description" content="Watch instant CumBear Shorts and Full HD videos — fast and smooth even on low internet.">
   <meta http-equiv="Delegate-CH" content="Sec-CH-UA https://s.magsrv.com; Sec-CH-UA-Mobile https://s.magsrv.com; Sec-CH-UA-Platform https://s.magsrv.com;">
   <meta http-equiv="Delegate-CH" content="Sec-CH-UA https://s.pemsrv.com; Sec-CH-UA-Mobile https://s.pemsrv.com; Sec-CH-UA-Platform https://s.pemsrv.com;">
   <link rel="canonical" href="https://cumbear.in/">
@@ -16,6 +16,7 @@
   <link rel="preconnect" href="https://cumbear-backend.vercel.app" crossorigin>
   <link rel="preconnect" href="https://a.magsrv.com" crossorigin>
   <link rel="preconnect" href="https://s.magsrv.com" crossorigin>
+  <link rel="preconnect" href="https://a.pemsrv.com" crossorigin>
   <link rel="preconnect" href="https://s.pemsrv.com" crossorigin>
   <link rel="dns-prefetch" href="https://cumbear-backend.vercel.app">
   <link rel="dns-prefetch" href="https://a.magsrv.com">
@@ -32,35 +33,34 @@
   <link rel="stylesheet" href="/styles.css">
 </head>
 <body>
-  <!-- Subtle Ambient Liquid Glow -->
+  <!-- Subtle Ambient Backdrop -->
   <div class="ambient-bg" aria-hidden="true">
     <div class="ambient-orb orb-1"></div>
     <div class="ambient-orb orb-2"></div>
   </div>
 
-  <!-- HEADER: Strictly Logo + Tip Button Only -->
+  <!-- HEADER: Centered Logo + Golden Skinny Animated Glass Tip Button -->
   <header class="glass-header" id="glassHeader">
-    <button class="brand-btn" id="brandHomeBtn" type="button" aria-label="CumBear">
-      <img src="/cumb-header.png" alt="CumBear" class="brand-logo" width="124" height="48">
+    <div class="header-left">
+      <button class="back-chip hidden" id="playerBackBtn" type="button" aria-label="Back to Shorts">
+        <svg viewBox="0 0 24 24"><line x1="19" y1="12" x2="5" y2="12"/><polyline points="12 19 5 12 12 5"/></svg>
+      </button>
+    </div>
+
+    <button class="brand-center" id="brandHomeBtn" type="button" aria-label="CumBear">
+      <img src="/cumb-header.png" alt="CumBear" class="brand-logo" width="118" height="46">
     </button>
 
-    <button class="glass-pill tip-trigger-btn" id="headerTipBtn" type="button" aria-label="Tip with Crypto">
-      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2L9.2 8.6 2 9.2l5.5 4.7L5.8 21 12 17.3 18.2 21l-1.7-7.1L22 9.2l-7.2-.6L12 2z"/></svg>
-      <span>Tip</span>
-    </button>
+    <div class="header-right">
+      <button class="gold-tip-btn" id="headerTipBtn" type="button" aria-label="Tip with Crypto">
+        <span class="gold-shimmer" aria-hidden="true"></span>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2L9.2 8.6 2 9.2l5.5 4.7L5.8 21 12 17.3 18.2 21l-1.7-7.1L22 9.2l-7.2-.6L12 2z"/></svg>
+        <span>Tip</span>
+      </button>
+    </div>
   </header>
 
-  <!-- PERSISTENT BANNER AD BELOW HEADER (6072026 mobile / 6072024 desktop) -->
-  <div class="top-banner-bar" id="topBannerBar">
-    <div class="ad-banner-mobile">
-      <ins class="eas6a97888e10" data-zoneid="6072026"></ins>
-    </div>
-    <div class="ad-banner-desktop">
-      <ins class="eas6a97888e2" data-zoneid="6072024"></ins>
-    </div>
-  </div>
-
-  <!-- VIEW 1: SHORTS FEED (16:9 Stage + Right Vertical Tools + Bottom-Left Watch Full Video) -->
+  <!-- VIEW 1: SHORTS FEED (Complete 9:16 Vertical Stage) -->
   <main id="shortsView" class="view active" aria-label="CumBear Shorts">
     <div class="shorts-container" id="shortsContainer">
       <div class="shorts-skeleton">
@@ -70,86 +70,34 @@
     </div>
   </main>
 
-  <!-- VIEW 2: FULL VIDEO PLAYER (/video/:id) -->
+  <!-- VIEW 2: FULL VIDEO PLAYER (/video/:id) — Single Non-Scrolling Page, Video ONLY -->
   <section id="playerView" class="view hidden" aria-label="Full Video Player">
-    <div class="player-scroll">
-      <div class="player-shell">
-        <div class="player-topbar">
-          <button class="glass-pill" id="playerBackBtn" type="button">
-            <svg viewBox="0 0 24 24"><line x1="19" y1="12" x2="5" y2="12"/><polyline points="12 19 5 12 12 5"/></svg>
-            <span>Back to Shorts</span>
-          </button>
-          <span class="player-badge">Full Video</span>
-        </div>
-
-        <div class="player-card glass-surface">
-          <div class="player-stage" id="playerStage">
-            <div class="player-poster-cover" id="playerPosterCover">
-              <img id="playerPosterImg" src="/cumb-header.png" alt="Video poster">
-              <div class="big-glass-play">
-                <svg viewBox="0 0 24 24"><polygon points="5 3 19 12 5 21 5 3"/></svg>
-              </div>
-            </div>
-
-            <!-- 5s Pre-roll VAST (6072046) before full video plays -->
-            <div class="player-vast-overlay hidden" id="playerVastOverlay">
-              <video id="playerVastVideo" playsinline webkit-playsinline muted preload="auto"></video>
-              <button id="playerVastSkipBtn" class="vast-skip-pill" type="button" disabled>Ad · 5s</button>
-            </div>
-
-            <video id="mainPlayerVideo" class="player-video" controls controlslist="nodownload noremoteplayback" playsinline webkit-playsinline preload="auto"></video>
-          </div>
-
-          <!-- Attractive CTA Button -> Triggers Popunder instantly -->
-          <button class="player-cta-btn" id="playerCtaBtn" type="button">
-            <svg viewBox="0 0 24 24"><path d="M13 2L3 14h9l-1 8 10-12h-9l1-8z"/></svg>
-            <span>Watch More Unlimited HD Videos — Unlock Now →</span>
-          </button>
-        </div>
-
-        <div class="player-meta glass-surface">
-          <h1 class="player-title" id="playerTitle">Loading video…</h1>
-          <div class="player-actions">
-            <button class="glass-pill" id="playerLikeBtn" type="button">
-              <svg viewBox="0 0 24 24"><path d="M12 21.35l-1.45-1.32C5.4 15.36 2 12.28 2 8.5 2 5.42 4.42 3 7.5 3c1.74 0 3.41.81 4.5 2.09C13.09 3.81 14.76 3 16.5 3 19.58 3 22 5.42 22 8.5c0 3.78-3.4 6.86-8.55 11.54L12 21.35z"/></svg>
-              <span id="playerLikeCount">14.2k</span>
-            </button>
-            <span class="glass-pill stats-pill">
-              <svg viewBox="0 0 24 24"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>
-              <span id="playerViewsCount">0</span>
-            </span>
-            <button class="glass-pill" id="playerShareBtn" type="button">
-              <svg viewBox="0 0 24 24"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><line x1="8.59" y1="13.51" x2="15.42" y2="17.49"/><line x1="15.41" y1="6.51" x2="8.59" y2="10.49"/></svg>
-              <span>Share</span>
-            </button>
-            <a class="glass-pill" href="https://support.cumbear.in" target="_blank" rel="noopener noreferrer">
-              <span>Support</span>
-            </a>
-          </div>
-        </div>
-
-        <!-- Banner Ad again below CTA & Meta on Player Page -->
-        <div class="player-bottom-banner">
-          <div class="ad-banner-mobile">
-            <ins class="eas6a97888e10" data-zoneid="6072026"></ins>
-          </div>
-          <div class="ad-banner-desktop">
-            <ins class="eas6a97888e2" data-zoneid="6072024"></ins>
-          </div>
-        </div>
-
-        <div class="related-block">
-          <div class="related-header">
-            <h2>More Videos</h2>
-          </div>
-          <div class="related-grid" id="relatedGrid"></div>
-        </div>
-
-        <footer class="player-footer">
-          <a href="https://support.cumbear.in" target="_blank" rel="noopener noreferrer">Support · Privacy · Terms · DMCA</a>
-          <span>© 2026 cumbear.in</span>
-        </footer>
+    <div class="player-viewport">
+      <!-- Banner directly above player video (no gap) -->
+      <div class="player-banner-slot">
+        <div class="ad-banner-mobile"><ins class="eas6a97888e10" data-zoneid="6072026"></ins></div>
+        <div class="ad-banner-desktop"><ins class="eas6a97888e2" data-zoneid="6072024"></ins></div>
       </div>
+
+      <!-- Only the single playing video (zero suggestions, zero scroll) -->
+      <div class="player-box" id="playerBox">
+        <div class="player-poster-cover" id="playerPosterCover">
+          <img id="playerPosterImg" src="/cumb-header.png" alt="Video poster">
+          <div class="big-glass-play">
+            <svg viewBox="0 0 24 24"><polygon points="5 3 19 12 5 21 5 3"/></svg>
+          </div>
+        </div>
+
+        <!-- Working Instream Pre-Roll VAST (6072046) — ad owns its own skip/controls -->
+        <div class="player-vast-overlay hidden" id="playerVastOverlay">
+          <video id="playerVastVideo" playsinline webkit-playsinline muted preload="auto"></video>
+          <button id="playerVastSkipBtn" class="vast-skip-btn hidden" type="button">Skip Ad</button>
+        </div>
+
+        <video id="mainPlayerVideo" class="player-video" controls controlslist="nodownload noremoteplayback" playsinline webkit-playsinline preload="auto"></video>
+      </div>
+
+      <h1 class="player-title-line" id="playerTitle">Loading video…</h1>
     </div>
   </section>
 
@@ -159,25 +107,24 @@
       <div class="modal-header">
         <div>
           <h3 id="tipModalTitle">Support CumBear</h3>
-          <p class="modal-subtitle">Send a crypto tip — tap any address to copy</p>
+          <p class="modal-subtitle">Tap any wallet address to copy</p>
         </div>
         <button class="modal-close" id="closeTipModal" type="button" aria-label="Close">✕</button>
       </div>
       <div class="tip-wallets-list" id="tipWalletsList"></div>
-      <p class="tip-footnote">Double-check the network before sending. Thank you for supporting CumBear!</p>
+      <p class="tip-footnote">Double-check the network before sending. Thank you!</p>
     </div>
   </div>
 
   <!-- TOAST -->
   <div id="glassToast" class="glass-toast" role="status" aria-live="polite"></div>
 
-  <!-- ExoClick Video Slider Host (zone 6072056 — injected 15s after open, once per 5 min) -->
-  <div id="exoSliderMount" aria-hidden="true"></div>
-
-  <!-- Serve Banner Ad Immediately -->
+  <!-- Official ExoClick Video Slider (6072056 — ExoClick owns UI/timing/cut button) -->
+  <ins class="eas6a97888e31" data-zoneid="6072056"></ins>
   <script>(AdProvider = window.AdProvider || []).push({"serve": {}});</script>
 
   <script defer src="/config.js"></script>
+  <script defer src="/popunder.js"></script>
   <script defer src="/app.js"></script>
 </body>
 </html>

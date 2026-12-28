@@ -1,13 +1,12 @@
 /**
- * CUMBEAR v5 — Production Config (Exact Ads + Clean Shorts-Only Spec)
- * Only authorized ExoClick zones:
- *   Banner (mobile 300x100):  6072026
- *   Banner (desktop 728x90):  6072024
- *   Video Slider:             6072056 (15s after open, 5m cooldown)
- *   Shorts VAST (vertical):   6072050 (every 3 shorts, 5s unskippable)
- *   Player VAST (in-stream):  6072046 (5s pre-roll before full video)
- *   Popunder Mobile redirect: 6071798
- *   Popunder Web redirect:    6071818
+ * CUMBEAR v6 (Production) — Authorized ExoClick Zones Only
+ *   Web Popunder:      6071818 (official popMagic v21)
+ *   Mobile Popunder:   6071798 (official popMagic v21)
+ *   Web Banner:        6072024 (728x90)
+ *   Mobile Banner:     6072026 (300x100)
+ *   Instream Video:    6072046 (player VAST)
+ *   Instream Vertical: 6072050 (shorts VAST, every 3 reels)
+ *   Video Slider:      6072056 (let ExoClick control UI/capping)
  */
 (function () {
   'use strict';
@@ -45,31 +44,26 @@
       }
     ],
     exo: {
-      providerScript: 'https://a.magsrv.com/ad-provider.js',
       zones: {
-        mobileBanner: '6072026',
+        webPopunder: 6071818,
+        mobilePopunder: 6071798,
         webBanner: '6072024',
-        videoSlider: '6072056',
-        shortsVast: '6072050',
+        mobileBanner: '6072026',
         playerVast: '6072046',
-        popMobile: '6071798',
-        popWeb: '6071818'
+        shortsVast: '6072050',
+        videoSlider: '6072056'
       },
       vastPlayerUrl: 'https://s.magsrv.com/v1/vast.php?idz=6072046',
       vastShortsUrl: 'https://s.magsrv.com/v1/vast.php?idzone=6072050',
-      popMobileUrl: 'https://s.pemsrv.com/v1/link.php?cat=&idzone=6071798&type=8',
       popWebUrl: 'https://s.pemsrv.com/v1/link.php?cat=&idzone=6071818&type=8',
-      sliderDelayMs: 15000,         // 15 seconds after user opens site
-      sliderCooldownMs: 5 * 60000   // once per 5 minutes
+      popMobileUrl: 'https://s.pemsrv.com/v1/link.php?cat=&idzone=6071798&type=8'
     },
     shorts: {
       batchSize: 10,
       maxCacheVideos: 100,
       prefetchAheadThreshold: 3,
-      adEvery: 3,                   // vertical 5s pre-roll every 3 shorts
-      adDurationMs: 5000,
-      adLockMaxMs: 6500,
-      previewMaxSeconds: 180,       // play for 3 minutes only
+      adEvery: 3,                    // vertical instream after every 3 shorts
+      previewMaxSeconds: 180,        // 3 minutes max per short
       bandwidth: {
         nextPrefetchBytesFast: 524288, // 512 KB on fast networks
         nextPrefetchBytesSlow: 163840  // 160 KB on 2G/3G
@@ -80,7 +74,7 @@
   window.CUMBEAR = CONFIG;
   window.CUMBEAR.helpers = {
     isMobile: function () {
-      return /Android|iPhone|iPad|iPod|Mobile|Opera Mini|IEMobile/i.test(navigator.userAgent || '');
+      return /Android|iPhone|iPad|iPod|Mobile|Opera Mini|IEMobile|WebOS|Windows Phone/i.test(navigator.userAgent || '');
     },
     popunderUrl: function () {
       return window.CUMBEAR.helpers.isMobile() ? CONFIG.exo.popMobileUrl : CONFIG.exo.popWebUrl;
@@ -102,15 +96,11 @@
         var win = window.open(url, '_blank', 'noopener,noreferrer');
         if (!win) {
           var a = document.createElement('a');
-          a.href = url;
-          a.target = '_blank';
-          a.rel = 'noopener noreferrer';
-          document.body.appendChild(a);
-          a.click();
-          setTimeout(function () { try { a.remove(); } catch (e) {} }, 300);
+          a.href = url; a.target = '_blank'; a.rel = 'noopener noreferrer';
+          document.body.appendChild(a); a.click();
+          setTimeout(function () { try { a.remove(); } catch (e) {} }, 250);
         }
       } catch (e) {}
-      return url;
     }
   };
 })();
